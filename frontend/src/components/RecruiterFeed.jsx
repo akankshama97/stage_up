@@ -66,7 +66,9 @@ export default function RecruiterFeed({
   onOpenSkillTest,
   selectedCity = 'All',
   onSelectCity,
-  onGoHome
+  onGoHome,
+  isRealtimeConnected = false,
+  onlineCount = 1
 }) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -396,9 +398,19 @@ export default function RecruiterFeed({
             <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-[#E8472B] via-[#F97316] to-[#FB923C] text-white flex items-center justify-center font-heading font-black text-xs shadow-md shadow-orange-500/20 select-none">
               SU
             </div>
-            <span className="font-heading font-extrabold text-xl tracking-tight text-[#1A1A1A] flex items-center gap-1">
+            <span className="font-heading font-extrabold text-xl tracking-tight text-[#1A1A1A] flex items-center gap-1.5">
               StageUp
-              <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                  isRealtimeConnected
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-amber-50 text-amber-700 border-amber-200'
+                }`}
+                title="Real-time WebSocket status"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${isRealtimeConnected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'}`} />
+                {isRealtimeConnected ? `Live • ${onlineCount} online` : 'Connecting'}
+              </span>
             </span>
 
           </div>

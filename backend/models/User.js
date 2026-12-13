@@ -89,6 +89,13 @@ const userSchema = new mongoose.Schema({
     type: Number,
     default: 12
   },
+  isLiveTested: {
+    type: Boolean,
+    default: false
+  },
+  verifiedAt: {
+    type: Date
+  },
   projects: {
     type: [projectSchema],
     default: []

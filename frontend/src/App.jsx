@@ -18,6 +18,7 @@ import AuthModal from './components/AuthModal';
 import LoginPage from './components/LoginPage';
 import SignupPage from './components/SignupPage';
 import { fallbackTalents } from './data/fallbackTalents';
+import { API_BASE, getSocket, identifySocketUser } from './utils/socket';
 
 export default function App() {
   // Navigation screen: 'splash' | 'role-select' | 'feed' | 'profile' | 'login' | 'signup'
@@ -125,16 +126,33 @@ export default function App() {
   });
   const [skillTestTalent, setSkillTestTalent] = useState(null);
 
+  // Real-Time Socket.IO state
+  const [isRealtimeConnected, setIsRealtimeConnected] = useState(false);
+  const [onlineCount, setOnlineCount] = useState(1);
+  const [liveToast, setLiveToast] = useState(null);
+
+  const pushLiveToast = (title, message) => {
+    const id = Date.now();
+    setLiveToast({ id, title, message });
+    setTimeout(() => {
+      setLiveToast(prev => (prev?.id === id ? null : prev));
+    }, 4500);
+  };
+
   // Fetch talents and orders from backend API on mount
   useEffect(() => {
     async function fetchData() {
       try {
-        const res = await fetch('/api/talents');
+        const res = await fetch(`${API_BASE}/api/talents`);
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
             setTalents(data);
             setSelectedTalent(data[0]);
+            const serverVerified = data.filter(t => t.isLiveTested).map(t => t._id);
+            if (serverVerified.length > 0) {
+              setTestedTalentIds(prev => new Set([...prev, ...serverVerified]));
+            }
           }
         }
       } catch (err) {
@@ -142,7 +160,7 @@ export default function App() {
       }
 
       try {
-        const resOrders = await fetch('/api/orders');
+        const resOrders = await fetch(`${API_BASE}/api/orders`);
         if (resOrders.ok) {
           const ordData = await resOrders.json();
           if (Array.isArray(ordData) && ordData.length > 0) {
@@ -156,6 +174,111 @@ export default function App() {
     }
     fetchData();
   }, []);
+
+  // Real-Time Socket.IO Subscriptions
+  useEffect(() => {
+    const socket = getSocket();
+
+    const handleConnect = () => {
+      setIsRealtimeConnected(true);
+      if (currentUser) {
+        identifySocketUser(currentUser);
+      }
+    };
+
+    const handleDisconnect = () => {
+      setIsRealtimeConnected(false);
+    };
+
+    const handlePresence = (data) => {
+      if (data && typeof data.onlineCount === 'number') {
+        setOnlineCount(data.onlineCount);
+      }
+    };
+
+    const handleTalentCreated = (newTalent) => {
+      if (!newTalent?._id) return;
+      setTalents(prev => {
+        if (prev.some(t => t._id === newTalent._id)) return prev;
+        return [newTalent, ...prev];
+      });
+      pushLiveToast('New Creator Live', `${newTalent.name} joined from ${newTalent.city || 'India'}`);
+    };
+
+    const handleTalentShortlisted = ({ talentId, shortlistedCount }) => {
+      setTalents(prev =>
+        prev.map(t => (t._id === talentId ? { ...t, shortlistedCount } : t))
+      );
+    };
+
+    const handleTalentVerified = ({ talentId, talentName }) => {
+      setTestedTalentIds(prev => {
+        const next = new Set(prev);
+        next.add(talentId);
+        return next;
+      });
+      setTalents(prev =>
+        prev.map(t => (t._id === talentId ? { ...t, isLiveTested: true } : t))
+      );
+      pushLiveToast('Live Skill Test Passed', `${talentName || 'Creator'} earned the Live Tested badge!`);
+    };
+
+    const handleOrderCreated = (newOrder) => {
+      if (!newOrder?.orderId) return;
+      setOrders(prev => {
+        if (prev.some(o => o.orderId === newOrder.orderId)) return prev;
+        return [newOrder, ...prev];
+      });
+      pushLiveToast('Escrow Order Booked', `${newOrder.orderId} • ₹${newOrder.amount} held in escrow`);
+    };
+
+    const handleOrderUpdated = (updatedOrder) => {
+      if (!updatedOrder) return;
+      setOrders(prev =>
+        prev.map(o =>
+          o._id === updatedOrder._id || o.orderId === updatedOrder.orderId
+            ? { ...o, ...updatedOrder }
+            : o
+        )
+      );
+      pushLiveToast('Order Status Updated', `${updatedOrder.orderId} is now ${updatedOrder.status.replace('_', ' ')}`);
+    };
+
+    const handleGigCreated = (newGig) => {
+      if (newGig?.title) {
+        pushLiveToast('New Urgent 24H Gig', `${newGig.title} (${newGig.budget})`);
+      }
+    };
+
+    setIsRealtimeConnected(socket.connected);
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.on('presence:update', handlePresence);
+    socket.on('talent:created', handleTalentCreated);
+    socket.on('talent:shortlisted', handleTalentShortlisted);
+    socket.on('talent:verified', handleTalentVerified);
+    socket.on('order:created', handleOrderCreated);
+    socket.on('order:updated', handleOrderUpdated);
+    socket.on('gig:created', handleGigCreated);
+
+    return () => {
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.off('presence:update', handlePresence);
+      socket.off('talent:created', handleTalentCreated);
+      socket.off('talent:shortlisted', handleTalentShortlisted);
+      socket.off('talent:verified', handleTalentVerified);
+      socket.off('order:created', handleOrderCreated);
+      socket.off('order:updated', handleOrderUpdated);
+      socket.off('gig:created', handleGigCreated);
+    };
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (currentUser && isRealtimeConnected) {
+      identifySocketUser(currentUser);
+    }
+  }, [currentUser, isRealtimeConnected]);
 
   // Save shortlisted IDs to localStorage
   useEffect(() => {
@@ -179,12 +302,15 @@ export default function App() {
   }, [testedTalentIds]);
 
   // Handle Live Skill Test Passed
-  const handleSkillTestPassed = (talentId) => {
+  const handleSkillTestPassed = async (talentId) => {
     setTestedTalentIds(prev => {
       const next = new Set(prev);
       next.add(talentId);
       return next;
     });
+    try {
+      await fetch(`${API_BASE}/api/talents/${talentId}/verify`, { method: 'POST' });
+    } catch (e) {}
   };
 
   // Toggle Shortlist
@@ -202,7 +328,7 @@ export default function App() {
 
     // Notify backend
     try {
-      await fetch(`/api/talents/${id}/shortlist`, { method: 'POST' });
+      await fetch(`${API_BASE}/api/talents/${id}/shortlist`, { method: 'POST' });
     } catch (e) {}
   };
 
@@ -230,7 +356,10 @@ export default function App() {
 
   // Handle Order Success
   const handleOrderSuccess = (newOrder) => {
-    setOrders(prev => [newOrder, ...prev]);
+    setOrders(prev => {
+      if (prev.some(o => o.orderId === newOrder.orderId)) return prev;
+      return [newOrder, ...prev];
+    });
   };
 
   // Handle Order Status Update (Approve / Revision)
@@ -240,7 +369,7 @@ export default function App() {
     );
 
     try {
-      await fetch(`/api/orders/${orderId}/status`, {
+      await fetch(`${API_BASE}/api/orders/${orderId}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus })
@@ -342,7 +471,10 @@ export default function App() {
 
   // Handle Talent Created
   const handleTalentCreated = (newTalent) => {
-    setTalents(prev => [newTalent, ...prev]);
+    setTalents(prev => {
+      if (prev.some(t => t._id === newTalent._id)) return prev;
+      return [newTalent, ...prev];
+    });
     setSelectedTalent(newTalent);
     setCurrentScreen('profile');
   };
@@ -437,6 +569,8 @@ export default function App() {
           onOpenVoiceStudio={(t) => setVoiceStudioModalTalent(t)}
           testedTalentIds={testedTalentIds}
           onOpenSkillTest={(t) => setSkillTestTalent(t)}
+          isRealtimeConnected={isRealtimeConnected}
+          onlineCount={onlineCount}
         />
       )}
 
@@ -502,6 +636,7 @@ export default function App() {
         <ChatModal
           talent={chatModalData.talent}
           project={chatModalData.project}
+          currentUser={currentUser}
           onClose={() => setChatModalData({ talent: null, project: null })}
         />
       )}
@@ -542,6 +677,7 @@ export default function App() {
         isOpen={isOrdersDrawerOpen}
         onClose={() => setIsOrdersDrawerOpen(false)}
         orders={orders}
+        userRole={userRole}
         onUpdateStatus={handleUpdateOrderStatus}
         onOpenChat={(t) => handleOpenChat(t)}
       />
@@ -561,6 +697,7 @@ export default function App() {
         isOpen={isUrgentGigsOpen}
         onClose={() => setIsUrgentGigsOpen(false)}
         talents={talents}
+        currentUser={currentUser}
         onApplyGig={(gig) => {
           handleOpenChat({
             _id: 'recruiter_gig',
@@ -616,6 +753,24 @@ export default function App() {
         onClose={() => setIsAuthModalOpen(false)}
         onAuthSuccess={handleAuthSuccess}
       />
+
+      {/* REAL-TIME LIVE TOAST NOTIFICATION */}
+      {liveToast && (
+        <div className="fixed bottom-4 right-4 z-[70] max-w-xs bg-white border border-emerald-200 shadow-xl rounded-xl px-4 py-3 flex items-start gap-2.5 animate-fadeIn">
+          <span className="mt-1 w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <div className="min-w-0">
+            <p className="font-heading font-bold text-xs text-[#1A1A1A]">{liveToast.title}</p>
+            <p className="text-[11px] text-[#5F5A50] truncate">{liveToast.message}</p>
+          </div>
+          <button
+            onClick={() => setLiveToast(null)}
+            className="text-[11px] text-[#5F5A50] hover:text-[#1A1A1A] ml-1"
+            aria-label="Close live notification"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -16,6 +16,7 @@ export default function OrdersDrawer({
   isOpen,
   onClose,
   orders = [],
+  userRole = 'recruiter',
   onUpdateStatus,
   onOpenChat
 }) {
@@ -40,6 +41,12 @@ export default function OrdersDrawer({
     }
   };
 
+  const handleDeliverWork = (order) => {
+    if (onUpdateStatus) {
+      onUpdateStatus(order._id || order.orderId, 'delivered');
+    }
+  };
+
   const getStatusBadge = (status) => {
     switch (status) {
       case 'completed':
@@ -56,7 +63,15 @@ export default function OrdersDrawer({
             Ready for Your Review
           </span>
         );
+      case 'in_progress':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+            <Clock className="w-3 h-3 text-indigo-600" />
+            In Progress
+          </span>
+        );
       case 'escrow_held':
+      case 'held_in_escrow':
       default:
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-heading font-bold bg-blue-50 text-blue-700 border border-blue-200">
@@ -75,8 +90,12 @@ export default function OrdersDrawer({
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-forest" />
             <div>
-              <h3 className="font-heading font-bold text-base text-ink">
-                My Escrow Bookings
+              <h3 className="font-heading font-bold text-base text-ink flex items-center gap-2">
+                <span>My Escrow Bookings</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-forest text-[9px] font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Live
+                </span>
               </h3>
               <span className="text-[11px] text-ink-muted">
                 {orders.length} {orders.length === 1 ? 'Order' : 'Orders'} tracked with safe escrow
@@ -152,24 +171,52 @@ export default function OrdersDrawer({
                 {/* Action buttons */}
                 <div className="flex items-center gap-2 pt-1 border-t border-cream-border">
                   {ord.status !== 'completed' ? (
-                    <>
-                      <button
-                        onClick={() => handleApprove(ord)}
-                        className="flex-1 py-2 px-3 rounded-human bg-forest hover:bg-emerald-800 text-white font-heading font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
-                      >
-                        <CheckCircle className="w-3.5 h-3.5" />
-                        <span>Approve & Release Pay</span>
-                      </button>
+                    userRole === 'talent' ? (
+                      <>
+                        {(ord.status === 'escrow_held' || ord.status === 'held_in_escrow') && (
+                          <button
+                            onClick={() => handleRequestRevision(ord)}
+                            className="flex-1 py-2 px-3 rounded-human bg-indigo-600 hover:bg-indigo-700 text-white font-heading font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>Accept & Start Work</span>
+                          </button>
+                        )}
+                        {ord.status !== 'delivered' && (
+                          <button
+                            onClick={() => handleDeliverWork(ord)}
+                            className="flex-1 py-2 px-3 rounded-human bg-forest hover:bg-emerald-800 text-white font-heading font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
+                          >
+                            <CheckCircle className="w-3.5 h-3.5" />
+                            <span>Mark Delivered</span>
+                          </button>
+                        )}
+                        {ord.status === 'delivered' && (
+                          <div className="flex-1 py-1 text-center text-xs text-amber-700 font-semibold">
+                            Awaiting Recruiter Approval
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          onClick={() => handleApprove(ord)}
+                          className="flex-1 py-2 px-3 rounded-human bg-forest hover:bg-emerald-800 text-white font-heading font-bold text-xs transition flex items-center justify-center gap-1.5 shadow-sm"
+                        >
+                          <CheckCircle className="w-3.5 h-3.5" />
+                          <span>Approve & Release Pay</span>
+                        </button>
 
-                      <button
-                        onClick={() => handleRequestRevision(ord)}
-                        className="py-2 px-3 rounded-human bg-cream-muted hover:bg-cream-darker text-ink font-heading font-semibold text-xs transition flex items-center gap-1"
-                        title="Request Revision"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5 text-ink-muted" />
-                        <span>Revision</span>
-                      </button>
-                    </>
+                        <button
+                          onClick={() => handleRequestRevision(ord)}
+                          className="py-2 px-3 rounded-human bg-cream-muted hover:bg-cream-darker text-ink font-heading font-semibold text-xs transition flex items-center gap-1"
+                          title="Request Revision"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-ink-muted" />
+                          <span>Revision</span>
+                        </button>
+                      </>
+                    )
                   ) : (
                     <div className="flex-1 py-1 text-center text-xs text-forest font-semibold flex items-center justify-center gap-1">
                       <Sparkles className="w-3.5 h-3.5" />

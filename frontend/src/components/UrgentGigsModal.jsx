@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Flame,
@@ -15,6 +15,7 @@ import {
   Lock
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { API_BASE, getSocket } from '../utils/socket';
 
 export const initialUrgentGigs = [
   {
@@ -83,6 +84,7 @@ export default function UrgentGigsModal({
   isOpen,
   onClose,
   talents = [],
+  currentUser = null,
   onApplyGig,
   onOpenEscrow
 }) {
@@ -98,7 +100,43 @@ export default function UrgentGigsModal({
   const [newCity, setNewCity] = useState('Delhi');
   const [newDeadline, setNewDeadline] = useState('Within 24 Hours');
   const [newBrief, setNewBrief] = useState('');
-  const [recruiterName, setRecruiterName] = useState('Akanksha (Founder)');
+  const [recruiterName, setRecruiterName] = useState(currentUser?.name || 'Akanksha (Founder)');
+
+  useEffect(() => {
+    let active = true;
+    async function loadGigs() {
+      try {
+        const res = await fetch(`${API_BASE}/api/gigs`);
+        if (res.ok) {
+          const data = await res.json();
+          if (active && Array.isArray(data) && data.length > 0) {
+            setGigs(data);
+          }
+        }
+      } catch (e) {}
+    }
+    if (isOpen) {
+      loadGigs();
+    }
+
+    const socket = getSocket();
+    const onGigCreated = (newGig) => {
+      if (!newGig?.id) return;
+      setGigs(prev => (prev.some(g => g.id === newGig.id) ? prev : [newGig, ...prev]));
+    };
+    const onGigUpdated = (updatedGig) => {
+      if (!updatedGig?.id) return;
+      setGigs(prev => prev.map(g => (g.id === updatedGig.id ? { ...g, ...updatedGig } : g)));
+    };
+
+    socket.on('gig:created', onGigCreated);
+    socket.on('gig:updated', onGigUpdated);
+    return () => {
+      active = false;
+      socket.off('gig:created', onGigCreated);
+      socket.off('gig:updated', onGigUpdated);
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -109,39 +147,70 @@ export default function UrgentGigsModal({
     return g.category === selectedCategory;
   });
 
-  const handleApply = (gig) => {
+  const handleApply = async (gig) => {
     setAppliedGigIds(prev => new Set(prev).add(gig.id));
     confetti({
       particleCount: 25,
       spread: 60,
       origin: { y: 0.6 }
     });
+
+    try {
+      const res = await fetch(`${API_BASE}/api/gigs/${encodeURIComponent(gig.id)}/apply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ applicantName: currentUser?.name || 'Creator' })
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setGigs(prev => prev.map(g => (g.id === updated.id ? { ...g, ...updated } : g)));
+      }
+    } catch (e) {}
+
     if (onApplyGig) {
       onApplyGig(gig);
     }
   };
 
-  const handleCreateGig = (e) => {
+  const handleCreateGig = async (e) => {
     e.preventDefault();
     if (!newTitle.trim() || !newBrief.trim()) return;
 
-    const createdGig = {
-      id: `gig_${Date.now()}`,
+    const payload = {
       title: newTitle.trim(),
       recruiter: recruiterName || 'Verified Founder',
-      avatar: '/recruiter-profile.jpg',
       city: newCity,
       budget: newBudget.startsWith('₹') ? newBudget : `₹${newBudget}`,
       category: newCategory,
       deadline: newDeadline,
-      hoursLeft: 18,
-      brief: newBrief.trim(),
-      referenceLink: '',
-      applicantsCount: 1,
-      status: 'urgent'
+      brief: newBrief.trim()
     };
 
-    setGigs(prev => [createdGig, ...prev]);
+    let createdGig = null;
+    try {
+      const res = await fetch(`${API_BASE}/api/gigs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        createdGig = await res.json();
+      }
+    } catch (e) {}
+
+    if (!createdGig) {
+      createdGig = {
+        id: `gig_${Date.now()}`,
+        ...payload,
+        avatar: '/recruiter-profile.jpg',
+        hoursLeft: 18,
+        referenceLink: '',
+        applicantsCount: 1,
+        status: 'urgent'
+      };
+    }
+
+    setGigs(prev => (prev.some(g => g.id === createdGig.id) ? prev : [createdGig, ...prev]));
     setIsPostingFormOpen(false);
     setNewTitle('');
     setNewBrief('');
